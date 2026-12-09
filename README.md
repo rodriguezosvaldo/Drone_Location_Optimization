@@ -1,7 +1,7 @@
 # Data-Driven Optimization of Drone Deployment for Emergency Response
 
 > **Status: archived research repository.** This repository documents the data preparation, analysis, and terminal-based optimization work done with Louisville Metro Emergency Services (MetroSafe). It is kept functional but is no longer developed.
-> The optimization software continues as a general-purpose application in its own repository: **NEW_REPO_LINK**.
+> The optimization software continues as a general-purpose application in its own repository: **[Drone_Dock_Optimizer](https://github.com/rodriguezosvaldo/Drone_Dock_Optimizer)**.
 
 ## Project Overview
 Unmanned aerial systems (UAS), or drones, are increasingly used by public safety agencies to improve situational awareness and reduce emergency response times. Many U.S. cities have adopted “Drone as First Responder” programs, where drones provide real-time visual information to support police, fire, and EMS operations.
