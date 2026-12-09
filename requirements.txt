@@ -5,4 +5,6 @@ folium
 matplotlib
 plotly
 fpdf2
-gurobipy
+requests
+pulp>=2.8,<4  # PuLP 4 changed its API (LpStatus, LpVariable cat=)
+highspy

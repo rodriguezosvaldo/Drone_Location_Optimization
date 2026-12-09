@@ -1,78 +1,41 @@
-"""
-Charts, tables, and map exports for multi-run dock optimization results.
+﻿"""
+Line chart for optimization results: incidents covered vs number of docks.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import pandas as pd
+from matplotlib.lines import Line2D
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from visualizations.map_incidents_and_docks import create_map
-
 FIGURES_DIR = PROJECT_ROOT / "output" / "figures"
-TABLES_DIR = PROJECT_ROOT / "output" / "tables"
-MAPS_DIR = PROJECT_ROOT / "output"
-
 FIG_SIZE = (10, 6)
-BAR_COLOR = "#1f77b4"
 LINE_COLOR = "#1f77b4"
-SCENARIO_COLORS = {
-    "no_fixed": "#1f77b4",
-    "fixed_metrosafe": "#ff7f0e",
-}
+COMPARISON_FREE_COLOR = "#1a7f37"
+COMPARISON_PREF_COLOR = "#ff7f0e"
 SCENARIO_LABELS = {
     "no_fixed": "No fixed locations",
-    "fixed_metrosafe": "8 MetroSafe docks fixed",
+    "fixed_metrosafe": "Fixed priority docks",
+    "maximize_coverage": "Open docks freely",
+    "priority_docks": "Open priority docks first",
 }
 
 
-def _ensure_output_dirs() -> None:
-    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    TABLES_DIR.mkdir(parents=True, exist_ok=True)
-    MAPS_DIR.mkdir(parents=True, exist_ok=True)
+def _covered_count(result: dict) -> int:
+    if "amount_incidents_covered" in result:
+        return result["amount_incidents_covered"]
+    value = result["incidents_covered"]
+    return len(value) if isinstance(value, (list, tuple, set)) else int(value)
 
 
-def _comparable_delta_results(results: list[dict]) -> list[dict]:
-    """Skip the first result: delta vs a prior k is undefined for the initial run."""
-    return results[1:] if len(results) > 1 else []
-
-
-def _results_lookup(results: list[dict]) -> dict[int, dict]:
-    return {r["k"]: r for r in results}
-
-
-def _common_ks(*results_lists: list[dict]) -> list[int]:
-    lookups = [_results_lookup(results) for results in results_lists if results]
-    if len(lookups) < 2:
-        return []
-    common = set(lookups[0])
-    for lookup in lookups[1:]:
-        common &= set(lookup)
-    return sorted(common)
-
-
-def results_to_dataframe(results: list[dict]) -> pd.DataFrame:
-    rows = []
-    for r in results:
-        rows.append(
-            {
-                "k": r["k"],
-                "incidents_covered": r["incidents_covered"],
-                "coverage_rate_pct": round(r["coverage_rate"] * 100, 2),
-                "delta_coverage": r.get("delta_coverage", 0),
-                "amount_selected_docks": r["amount_selected_docks"],
-            }
-        )
-    return pd.DataFrame(rows)
+def _dock_count(result: dict, *, use_selected: bool) -> int:
+    if use_selected:
+        return result["amount_selected_docks"]
+    return result["k"]
 
 
 def chart_incidents_covered_vs_k(
@@ -80,345 +43,310 @@ def chart_incidents_covered_vs_k(
     *,
     scenario_name: str,
     output_path: Path | None = None,
+    show: bool = False,
 ) -> Path:
-    """Line chart: incidents covered vs k."""
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / f"optimization_incidents_covered_{scenario_name}.png"
+    """Line chart: docks (x) vs incidents covered (y), with count and % of total at each point."""
+    if not results:
+        raise ValueError("results must contain at least one optimization run.")
+
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    save_path = output_path or FIGURES_DIR / f"optimization_incidents_covered_{scenario_name}.png"
 
     ks = [r["k"] for r in results]
-    covered = [r["incidents_covered"] for r in results]
+    covered = [_covered_count(r) for r in results]
 
     fig, ax = plt.subplots(figsize=FIG_SIZE)
     ax.plot(ks, covered, marker="o", color=LINE_COLOR, linewidth=2, markersize=8)
-    ax.set_xlabel("Number of docks (k)")
+    ax.set_xlabel("Number of docks")
     ax.set_ylabel("Incidents covered")
-    ax.set_title(f"Incidents Covered vs Number of Docks — {SCENARIO_LABELS.get(scenario_name, scenario_name)}")
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
-
-
-def chart_coverage_rate_vs_k(
-    results: list[dict],
-    *,
-    scenario_name: str,
-    output_path: Path | None = None,
-) -> Path:
-    """Line chart: coverage rate (%) vs k."""
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / f"optimization_coverage_rate_{scenario_name}.png"
-
-    ks = [r["k"] for r in results]
-    rates = [r["coverage_rate"] * 100 for r in results]
-
-    fig, ax = plt.subplots(figsize=FIG_SIZE)
-    ax.plot(ks, rates, marker="o", color=LINE_COLOR, linewidth=2, markersize=8)
-    ax.set_xlabel("Number of docks (k)")
-    ax.set_ylabel("Coverage rate (%)")
-    ax.set_title(f"Coverage Rate vs Number of Docks — {SCENARIO_LABELS.get(scenario_name, scenario_name)}")
-    ax.set_ylim(0, 100)
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
-
-
-def chart_delta_coverage_vs_k(
-    results: list[dict],
-    *,
-    scenario_name: str,
-    output_path: Path | None = None,
-) -> Path | None:
-    """Bar chart: marginal coverage gain per k (excludes the first k, not comparable)."""
-    comparable = _comparable_delta_results(results)
-    if not comparable:
-        return None
-
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / f"optimization_delta_coverage_{scenario_name}.png"
-
-    ks = [r["k"] for r in comparable]
-    deltas = [r.get("delta_coverage", 0) for r in comparable]
-
-    fig, ax = plt.subplots(figsize=FIG_SIZE)
-    ax.bar(ks, deltas, color=BAR_COLOR, edgecolor="navy", alpha=0.85, width=0.7)
-    ax.set_xlabel("Number of docks (k)")
-    ax.set_ylabel("Additional incidents covered (delta)")
-    ax.set_title(f"Marginal Coverage Gain vs Number of Docks — {SCENARIO_LABELS.get(scenario_name, scenario_name)}")
-    ax.grid(True, axis="y", alpha=0.3)
-
-    plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
-
-
-def chart_scenario_comparison(
-    results_by_scenario: dict[str, list[dict]],
-    *,
-    output_path: Path | None = None,
-) -> Path:
-    """Overlaid line chart comparing incidents covered across scenarios."""
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / "optimization_scenario_comparison.png"
-
-    fig, ax = plt.subplots(figsize=FIG_SIZE)
-
-    for scenario_name, results in results_by_scenario.items():
-        if not results:
-            continue
-        ks = [r["k"] for r in results]
-        covered = [r["incidents_covered"] for r in results]
-        color = SCENARIO_COLORS.get(scenario_name, None)
-        label = SCENARIO_LABELS.get(scenario_name, scenario_name)
-        ax.plot(ks, covered, marker="o", linewidth=2, markersize=7, color=color, label=label)
-
-    ax.set_xlabel("Number of docks (k)")
-    ax.set_ylabel("Incidents covered")
-    ax.set_title("Scenario Comparison: Incidents Covered vs Number of Docks")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
-
-
-def chart_scenario_coverage_rate_comparison(
-    results_by_scenario: dict[str, list[dict]],
-    *,
-    output_path: Path | None = None,
-) -> Path:
-    """Overlaid line chart comparing coverage rate (%) across scenarios."""
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / "optimization_scenario_coverage_rate_comparison.png"
-
-    fig, ax = plt.subplots(figsize=FIG_SIZE)
-
-    for scenario_name, results in results_by_scenario.items():
-        if not results:
-            continue
-        ks = [r["k"] for r in results]
-        rates = [r["coverage_rate"] * 100 for r in results]
-        color = SCENARIO_COLORS.get(scenario_name, None)
-        label = SCENARIO_LABELS.get(scenario_name, scenario_name)
-        ax.plot(ks, rates, marker="o", linewidth=2, markersize=7, color=color, label=label)
-
-    ax.set_xlabel("Number of docks (k)")
-    ax.set_ylabel("Coverage rate (%)")
-    ax.set_title("Scenario Comparison: Coverage Rate vs Number of Docks")
-    ax.set_ylim(0, 100)
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
-
-
-def chart_scenario_incidents_gap(
-    results_by_scenario: dict[str, list[dict]],
-    *,
-    baseline_scenario: str = "fixed_metrosafe",
-    comparison_scenario: str = "no_fixed",
-    output_path: Path | None = None,
-) -> Path | None:
-    """Line chart of incidents-covered gap between scenarios at shared k values."""
-    baseline = results_by_scenario.get(baseline_scenario, [])
-    comparison = results_by_scenario.get(comparison_scenario, [])
-    common_ks = _common_ks(baseline, comparison)
-    if not common_ks:
-        return None
-
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / "optimization_scenario_incidents_gap.png"
-
-    baseline_by_k = _results_lookup(baseline)
-    comparison_by_k = _results_lookup(comparison)
-    gaps = [comparison_by_k[k]["incidents_covered"] - baseline_by_k[k]["incidents_covered"] for k in common_ks]
-
-    baseline_label = SCENARIO_LABELS.get(baseline_scenario, baseline_scenario)
-    comparison_label = SCENARIO_LABELS.get(comparison_scenario, comparison_scenario)
-
-    fig, ax = plt.subplots(figsize=FIG_SIZE)
-    ax.axhline(0, color="gray", linewidth=1, linestyle="--", alpha=0.7)
-    ax.plot(common_ks, gaps, marker="o", color="#2ca02c", linewidth=2, markersize=7)
-    ax.fill_between(
-        common_ks,
-        gaps,
-        0,
-        where=[g >= 0 for g in gaps],
-        color="#2ca02c",
-        alpha=0.15,
-        interpolate=True,
-    )
-    ax.fill_between(
-        common_ks,
-        gaps,
-        0,
-        where=[g < 0 for g in gaps],
-        color="#d62728",
-        alpha=0.15,
-        interpolate=True,
-    )
-    ax.set_xlabel("Number of docks (k)")
-    ax.set_ylabel("Incidents covered gap")
     ax.set_title(
-        f"Scenario Gap: {comparison_label} minus {baseline_label}\n"
-        "(positive = more incidents covered without fixed MetroSafe docks)"
+        f"Incidents Covered vs Number of Docks — {SCENARIO_LABELS.get(scenario_name, scenario_name)}"
     )
     ax.grid(True, alpha=0.3)
 
+    for r, count in zip(results, covered):
+        pct = r["coverage_rate"] * 100
+        label = f"{count:,}\n({pct:.1f}%)"
+        ax.annotate(
+            label,
+            (r["k"], count),
+            textcoords="offset points",
+            xytext=(0, 10),
+            ha="center",
+            fontsize=8,
+        )
+
     plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
+    fig.savefig(save_path, dpi=150, bbox_inches="tight", facecolor="white")
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
+    return save_path
 
 
-def chart_scenario_marginal_gain_comparison(
-    results_by_scenario: dict[str, list[dict]],
+def chart_incidents_covered_vs_percentage(
+    results: list[dict],
     *,
+    scenario_name: str,
     output_path: Path | None = None,
-) -> Path | None:
-    """Grouped bar chart comparing marginal coverage gains at shared k values (k > first)."""
-    comparable_by_scenario = {
-        name: _comparable_delta_results(results)
-        for name, results in results_by_scenario.items()
-        if results
-    }
-    if len(comparable_by_scenario) < 2:
-        return None
+    show: bool = False,
+) -> Path:
+    """Line chart: target coverage percentage (x) vs incidents covered (y)."""
+    if not results:
+        raise ValueError("results must contain at least one optimization run.")
 
-    lookups = {name: _results_lookup(results) for name, results in comparable_by_scenario.items()}
-    common_ks = _common_ks(*comparable_by_scenario.values())
-    if not common_ks:
-        return None
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    save_path = output_path or FIGURES_DIR / f"optimization_incidents_covered_{scenario_name}.png"
 
-    _ensure_output_dirs()
-    output_path = output_path or FIGURES_DIR / "optimization_scenario_marginal_gain_comparison.png"
-
-    n_scenarios = len(lookups)
-    bar_width = 0.8 / n_scenarios
-    x = range(len(common_ks))
+    percentages = [r["target_percentage"] for r in results]
+    covered = [_covered_count(r) for r in results]
 
     fig, ax = plt.subplots(figsize=FIG_SIZE)
-    for i, (scenario_name, lookup) in enumerate(lookups.items()):
-        offsets = [xi + (i - (n_scenarios - 1) / 2) * bar_width for xi in x]
-        deltas = [lookup[k].get("delta_coverage", 0) for k in common_ks]
-        color = SCENARIO_COLORS.get(scenario_name, None)
-        label = SCENARIO_LABELS.get(scenario_name, scenario_name)
-        ax.bar(offsets, deltas, width=bar_width, color=color, edgecolor="black", alpha=0.85, label=label)
+    ax.plot(percentages, covered, marker="o", color=LINE_COLOR, linewidth=2, markersize=8)
+    ax.set_xlabel("Target percentage to cover")
+    ax.set_ylabel("Incidents covered")
+    ax.set_title(
+        f"Incidents Covered vs Target Percentage — {SCENARIO_LABELS.get(scenario_name, scenario_name)}"
+    )
+    ax.grid(True, alpha=0.3)
 
-    ax.set_xlabel("Number of docks (k)")
-    ax.set_ylabel("Additional incidents covered (delta)")
-    ax.set_title("Scenario Comparison: Marginal Coverage Gain per Additional Dock")
-    ax.set_xticks(list(x))
-    ax.set_xticklabels([str(k) for k in common_ks])
-    ax.legend()
-    ax.grid(True, axis="y", alpha=0.3)
+    for r, count in zip(results, covered):
+        pct = r["coverage_rate"] * 100
+        label = f"{count:,}\n({pct:.1f}%)"
+        ax.annotate(
+            label,
+            (r["target_percentage"], count),
+            textcoords="offset points",
+            xytext=(0, 10),
+            ha="center",
+            fontsize=8,
+        )
 
     plt.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return output_path
+    fig.savefig(save_path, dpi=150, bbox_inches="tight", facecolor="white")
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
+    return save_path
 
 
-def export_results_table(
+def chart_dock_efficiency_vs_docks(
     results: list[dict],
     *,
+    total_incidents: int,
     scenario_name: str,
     output_path: Path | None = None,
+    show: bool = False,
 ) -> Path:
-    """Export optimization results to Excel."""
-    _ensure_output_dirs()
-    output_path = output_path or TABLES_DIR / f"optimization_results_{scenario_name}.xlsx"
-    df = results_to_dataframe(results)
-    df.to_excel(output_path, index=False, sheet_name="results")
-    return output_path
-
-
-def export_best_configuration_map(
-    results: list[dict],
-    incidents,
-    *,
-    scenario_name: str,
-    output_name: str | None = None,
-) -> Path | None:
-    """Create a map for the configuration with the highest incidents covered."""
-    _ensure_output_dirs()
+    """Line chart: dock index (x) vs each dock's share of total incidents covered (y)."""
     if not results:
-        return None
+        raise ValueError("results must contain at least one optimization run.")
+    if total_incidents <= 0:
+        raise ValueError("total_incidents must be greater than zero.")
 
-    best = max(results, key=lambda r: r["incidents_covered"])
-    selected_docks = best.get("selected_docks")
-    if not selected_docks:
-        return None
-
-    map_name = output_name or f"optimization_map_{scenario_name}_k{best['k']}"
-    covered_incidents = best.get("covered_incidents", [])
-    create_map(
-        selected_docks,
-        covered_incidents,
-        map_name,
-        all_incidents=incidents,
-        covered_incidents=covered_incidents,
+    best_result = max(
+        results,
+        key=lambda r: (_covered_count(r), _dock_count(r, use_selected=True)),
     )
-    return MAPS_DIR / f"{map_name}.html"
+    assignments = best_result.get("dock_assignments") or {}
+    dock_efficiencies = sorted(
+        (
+            len(incidents) / total_incidents * 100
+            for incidents in assignments.values()
+            if incidents
+        ),
+        reverse=True,
+    )
+
+    if not dock_efficiencies:
+        raise ValueError("No dock assignments available to plot efficiency.")
+
+    dock_indices = list(range(1, len(dock_efficiencies) + 1))
+
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    save_path = output_path or FIGURES_DIR / f"optimization_dock_efficiency_{scenario_name}.png"
+
+    fig, ax = plt.subplots(figsize=FIG_SIZE)
+    ax.plot(dock_indices, dock_efficiencies, marker="o", color=LINE_COLOR, linewidth=2, markersize=8)
+    ax.set_xlabel("Docks")
+    ax.set_ylabel("Efficiency (% of total incidents covered)")
+    ax.set_title(
+        f"Dock Efficiency vs Docks — {SCENARIO_LABELS.get(scenario_name, scenario_name)}"
+    )
+    ymax = max(dock_efficiencies)
+    ax.set_ylim(0, min(105, ymax + 5))
+    ax.set_xticks(dock_indices)
+    ax.grid(True, alpha=0.3)
+
+    for dock_index, efficiency in zip(dock_indices, dock_efficiencies):
+        ax.annotate(
+            f"{efficiency:.1f}%",
+            (dock_index, efficiency),
+            textcoords="offset points",
+            xytext=(0, 10),
+            ha="center",
+            fontsize=8,
+        )
+
+    plt.tight_layout()
+    fig.savefig(save_path, dpi=150, bbox_inches="tight", facecolor="white")
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
+    return save_path
 
 
-def export_scenario_results(
-    scenario_name: str,
+def _coverage_pcts(results: list[dict]) -> list[float]:
+    """Normalize coverage to 0–100 percentages for a full series."""
+    rates = [float(r.get("coverage_rate", 0) or 0) for r in results]
+    if rates and max(rates) <= 1.0:
+        return [rate * 100 for rate in rates]
+    return rates
+
+
+def _series_xy(
     results: list[dict],
-    incidents,
-) -> dict[str, Path]:
-    """Export all charts, table, and best-configuration map for one scenario."""
-    if not results:
-        print(f"No results to export for scenario '{scenario_name}'.")
-        return {}
-
-    paths = {
-        "incidents_chart": chart_incidents_covered_vs_k(results, scenario_name=scenario_name),
-        "coverage_rate_chart": chart_coverage_rate_vs_k(results, scenario_name=scenario_name),
-        "table": export_results_table(results, scenario_name=scenario_name),
-    }
-    delta_path = chart_delta_coverage_vs_k(results, scenario_name=scenario_name)
-    if delta_path:
-        paths["delta_chart"] = delta_path
-    map_path = export_best_configuration_map(results, incidents, scenario_name=scenario_name)
-    if map_path:
-        paths["map"] = map_path
-
-    print(f"\nExported results for '{SCENARIO_LABELS.get(scenario_name, scenario_name)}':")
-    for label, path in paths.items():
-        print(f"  {label}: {path}")
-
-    return paths
+    *,
+    chart_mode: str,
+) -> tuple[list[float], list[float], list[float]]:
+    """Return (x, y, coverage_pct) for a comparison series."""
+    coverages = _coverage_pcts(results)
+    xs: list[float] = []
+    ys: list[float] = []
+    for r, coverage in zip(results, coverages):
+        docks = float(r.get("amount_selected_docks", r.get("k", 0)) or 0)
+        if chart_mode == "response_time":
+            x = float(r.get("response_time_minutes", 0) or 0)
+            y = docks
+        elif chart_mode == "budget":
+            x = docks
+            y = coverage
+        else:
+            x = float(r.get("k", docks) or 0)
+            y = float(_covered_count(r))
+        xs.append(x)
+        ys.append(y)
+    return xs, ys, coverages
 
 
-def export_comparison_results(results_by_scenario: dict[str, list[dict]]) -> dict[str, Path]:
-    """Export scenario comparison charts (overlay, gap, coverage %, marginal gains)."""
-    if len(results_by_scenario) < 2 or not any(results_by_scenario.values()):
-        return {}
+def _resolve_scenario_label(scenario: str | None, fallback: str) -> str:
+    if not scenario:
+        return fallback
+    return SCENARIO_LABELS.get(scenario, fallback)
 
-    paths: dict[str, Path] = {
-        "scenario_comparison": chart_scenario_comparison(results_by_scenario),
-        "coverage_rate_comparison": chart_scenario_coverage_rate_comparison(results_by_scenario),
-    }
-    gap_path = chart_scenario_incidents_gap(results_by_scenario)
-    if gap_path:
-        paths["incidents_gap"] = gap_path
-    marginal_path = chart_scenario_marginal_gain_comparison(results_by_scenario)
-    if marginal_path:
-        paths["marginal_gain_comparison"] = marginal_path
 
-    print("\nExported scenario comparison charts:")
-    for label, path in paths.items():
-        print(f"  {label}: {path}")
-    return paths
+def chart_compare_two_scenarios(
+    results_a: list[dict],
+    results_b: list[dict],
+    *,
+    label_a: str = "Scenario 1",
+    label_b: str = "Scenario 2",
+    scenario_a: str | None = None,
+    scenario_b: str | None = None,
+    chart_mode: str = "budget",
+    output_path: Path | None = None,
+    show: bool = False,
+) -> Path:
+    """
+    Overlay two optimization result series on one comparison chart.
+
+    chart_mode:
+      - "budget": docks opened (x) vs coverage % (y) — matches charts_increase_budget.py
+      - "response_time": response time (x) vs docks opened (y) — matches charts_increase_response_time.py
+      - "incidents_vs_k": docks budget (x) vs incidents covered (y)
+    """
+    if not results_a or not results_b:
+        raise ValueError("Both scenarios must include at least one result step.")
+
+    resolved_a = _resolve_scenario_label(scenario_a, label_a)
+    resolved_b = _resolve_scenario_label(scenario_b, label_b)
+    if resolved_a == resolved_b:
+        resolved_a = label_a
+        resolved_b = label_b
+
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    save_path = output_path or FIGURES_DIR / "optimization_compare_scenarios.png"
+
+    series = [
+        (results_a, COMPARISON_FREE_COLOR, resolved_a, 7),
+        (results_b, COMPARISON_PREF_COLOR, resolved_b, 9),
+    ]
+
+    fig, ax = plt.subplots(figsize=(12, 7))
+    for results, color, label, markersize in series:
+        xs, ys, coverages = _series_xy(results, chart_mode=chart_mode)
+        ax.plot(
+            xs,
+            ys,
+            color=color,
+            linewidth=2.5 if color == COMPARISON_FREE_COLOR else 3.0,
+            marker="o",
+            markersize=markersize,
+            markerfacecolor=color,
+            markeredgecolor="white",
+            markeredgewidth=1.2,
+            label=label,
+            zorder=4,
+        )
+        for x, y, coverage in zip(xs, ys, coverages):
+            if chart_mode in ("budget", "response_time"):
+                text = f"{coverage:.1f}%"
+            else:
+                text = f"{int(y):,}\n({coverage:.1f}%)"
+            ax.annotate(
+                text,
+                (x, y),
+                textcoords="offset points",
+                xytext=(0, 10) if color == COMPARISON_FREE_COLOR else (0, -14),
+                ha="center",
+                va="bottom" if color == COMPARISON_FREE_COLOR else "top",
+                fontsize=8,
+                color=color,
+            )
+
+    if chart_mode == "budget":
+        ax.set_xlabel("Number of docks opened")
+        ax.set_ylabel("Percentage of incidents covered")
+        ax.set_title("Docks Opened vs Percentage of Incidents Covered")
+        ax.set_ylim(0, 105)
+    elif chart_mode == "response_time":
+        ax.set_xlabel("Response time (minutes)")
+        ax.set_ylabel("Number of docks opened")
+        ax.set_title("Docks Opened vs Response Time")
+    else:
+        ax.set_xlabel("Number of docks")
+        ax.set_ylabel("Incidents covered")
+        ax.set_title("Incidents Covered vs Number of Docks — Comparison")
+
+    ax.grid(True, alpha=0.3)
+    legend_handles = [
+        Line2D(
+            [0],
+            [0],
+            color=COMPARISON_FREE_COLOR,
+            linewidth=2.5,
+            marker="o",
+            markersize=7,
+            label=resolved_a,
+        ),
+        Line2D(
+            [0],
+            [0],
+            color=COMPARISON_PREF_COLOR,
+            linewidth=3.0,
+            marker="o",
+            markersize=9,
+            label=resolved_b,
+        ),
+    ]
+    ax.legend(handles=legend_handles, loc="best", framealpha=0.95)
+    plt.tight_layout()
+    fig.savefig(save_path, dpi=150, bbox_inches="tight", facecolor="white")
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
+    return save_path
